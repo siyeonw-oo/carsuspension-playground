@@ -1,0 +1,217 @@
+<!DOCTYPE html> 
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Suspension Explorer</title>
+
+<style>
+body{
+  margin:0;
+  font-family:system-ui;
+  background:#f2f2f2;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  padding:12px;
+  gap:10px;
+}
+h2{margin:4px 0;font-size:18px}
+.panel{
+  background:#fff;
+  border-radius:14px;
+  padding:12px;
+  width:min(920px,96vw);
+  box-shadow:0 3px 10px rgba(0,0,0,.1);
+}
+.controls{
+  display:grid;
+  grid-template-columns:repeat(5,1fr);
+  gap:10px;
+  font-size:13px;
+}
+.control{display:flex;flex-direction:column;gap:6px}
+button{
+  padding:8px;
+  border:none;
+  border-radius:10px;
+  background:#2f6fed;
+  color:#fff;
+  font-weight:600;
+  cursor:pointer;
+}
+button.off{background:#999}
+canvas{
+  width:min(920px,96vw);
+  height:60vh;
+  background:#fff;
+  border-radius:14px;
+  box-shadow:0 3px 10px rgba(0,0,0,.1);
+}
+@media(max-width:820px){
+  .controls{grid-template-columns:1fr}
+}
+</style>
+</head>
+
+<body>
+<h2>🚗 서스펜션 관찰 놀이</h2>
+
+<div class="panel">
+  <div class="controls">
+    <div class="control">도로 거칠기
+      <input type="range" id="rough" min="4" max="40" value="14">
+    </div>
+    <div class="control">도로 높낮이
+      <input type="range" id="height" min="0" max="60" value="22">
+    </div>
+    <div class="control">서스펜션 부드러움
+      <input type="range" id="soft" min="5" max="60" value="22">
+    </div>
+    <div class="control">자동차 속도
+      <input type="range" id="speed" min="0.3" max="4" step="0.1" value="1.2">
+    </div>
+    <div class="control">서스펜션
+      <button id="toggleBtn">ON</button>
+    </div>
+  </div>
+</div>
+
+<canvas id="canvas"></canvas>
+
+<script>
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+
+function resize(){
+  const dpr = window.devicePixelRatio || 1;
+  const r = canvas.getBoundingClientRect();
+  canvas.width = r.width * dpr;
+  canvas.height = r.height * dpr;
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+window.addEventListener("resize", resize);
+resize();
+
+let t = 0;
+let suspensionOn = true;
+
+function road(x, base, r, h){
+  return base +
+    Math.sin((x + t) / r) * h +
+    Math.sin((x + t) / (r * 0.55)) * h * 0.4;
+}
+function lerp(a,b,s){ return a + (b-a) * s; }
+
+// 🔧 선만 가늘게 조정된 스프링
+function drawSpring(x, y1, y2){
+  const len = Math.abs(y2 - y1);
+  const stretch = Math.min(len / 90, 1);
+
+  const r = Math.floor(255 * stretch);
+  const g = Math.floor(180 * (1 - stretch));
+  ctx.strokeStyle = `rgb(${r},${g},0)`;
+
+  ctx.lineWidth = 2; // ✅ 여기만 가늘게!
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  const coils = 14;
+  const amp = 14;
+
+  ctx.beginPath();
+  ctx.moveTo(x, y1);
+
+  const steps = coils * 14;
+  for(let i = 0; i <= steps; i++){
+    const p = i / steps;
+    const y = y1 + (y2 - y1) * p;
+    const dx = Math.sin(p * 2 * Math.PI * coils) * amp;
+    ctx.lineTo(x + dx, y);
+  }
+  ctx.stroke();
+}
+
+const car = {
+  wheelR: 18,
+  wheelBase: 160,
+  bodyY: 0,
+  init: false
+};
+
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  const rough = +roughEl.value;
+  const h = +heightEl.value;
+  const soft = +softEl.value / 100;
+  const speed = +speedEl.value;
+
+  const base = canvas.clientHeight * 0.72;
+
+  // 도로
+  ctx.beginPath();
+  for(let x=0; x<=canvas.clientWidth; x++){
+    ctx.lineTo(x, road(x, base, rough, h));
+  }
+  ctx.strokeStyle = "#222";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  const cx = canvas.clientWidth * 0.55;
+  const rx = cx - car.wheelBase / 2;
+  const fx = cx + car.wheelBase / 2;
+
+  const ry = road(rx, base, rough, h);
+  const fy = road(fx, base, rough, h);
+
+  const targetY = (ry + fy) / 2 - car.wheelR - 40;
+  if(!car.init){ car.bodyY = targetY; car.init = true; }
+
+  if(suspensionOn){
+    car.bodyY = lerp(car.bodyY, targetY, soft);
+    drawSpring(rx, ry - car.wheelR, car.bodyY);
+    drawSpring(fx, fy - car.wheelR, car.bodyY);
+  }else{
+    car.bodyY = targetY;
+  }
+
+  // 차체
+  ctx.fillStyle = "#2f6fed";
+  ctx.fillRect(cx-120, car.bodyY-30, 240, 30);
+
+  ctx.fillStyle = "#1f4db0";
+  ctx.fillRect(cx-50, car.bodyY-58, 100, 26);
+
+  ctx.fillStyle = "rgba(255,255,255,0.75)";
+  ctx.fillRect(cx-32, car.bodyY-50, 64, 14);
+
+  // 바퀴
+  for(const [x,y] of [[rx,ry],[fx,fy]]){
+    ctx.beginPath();
+    ctx.arc(x, y, car.wheelR, 0, Math.PI*2);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "#111";
+    ctx.stroke();
+  }
+
+  t += speed;
+  requestAnimationFrame(draw);
+}
+
+const roughEl = document.getElementById("rough");
+const heightEl = document.getElementById("height");
+const softEl = document.getElementById("soft");
+const speedEl = document.getElementById("speed");
+const btn = document.getElementById("toggleBtn");
+
+btn.onclick = ()=>{
+  suspensionOn = !suspensionOn;
+  btn.textContent = suspensionOn ? "ON" : "OFF";
+  btn.className = suspensionOn ? "" : "off";
+};
+
+draw();
+</script>
+</body>
+</html>
